@@ -238,3 +238,7 @@ __marimo__/
 .streamlit/secrets.toml
 
 .DS_Store
+
+# Exploring datasets
+playground/hurtlex/
+playground/cad/
