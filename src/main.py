@@ -8,9 +8,9 @@
 #       format_version: '1.3'
 #       jupytext_version: 1.19.8
 #   kernelspec:
-#     display_name: lt2314-2026-project (3.12.16)
+#     display_name: LT2314 Project
 #     language: python
-#     name: python3
+#     name: lt2314-project
 # ---
 
 # %% [markdown]
