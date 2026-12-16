@@ -242,3 +242,7 @@ __marimo__/
 # Exploring datasets
 playground/hurtlex/
 playground/cad/
+
+# Datasets
+data/hurtlex/
+data/cad/
