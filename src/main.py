@@ -154,7 +154,7 @@ result_df = run_hurtlex_filter(df, hurtlex_matcher, HURTLEX_FILTER_PATH, False)
 result_df["pred_all"] = result_df["hurtlex_matches"].astype(bool)
 overall_df = evaluate_predictions(
     result_df,
-    {"conservative": "pred_conservative", "all": "pred_all"}
+    ["pred_conservative", "pred_all"],
 )
 overall_df.round(4)
 
