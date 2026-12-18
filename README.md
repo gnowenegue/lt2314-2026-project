@@ -8,6 +8,11 @@ Course Syllabus: <https://www.gu.se/en/study-gothenburg/language-technology-reso
 
 - [Writing Diary](doc/diary/)
 
+## Project Tracking
+
+- [Progress Tracking](doc/progress.md)
+- [Project Todo List](doc/todos.md)
+
 ## Resources
 
 - **HurtLex**: <https://github.com/valeriobasile/hurtlex>
