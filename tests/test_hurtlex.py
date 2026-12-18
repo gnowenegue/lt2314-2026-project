@@ -1,8 +1,6 @@
-"""Unit tests for HurtLex matching (src/hurtlex.py)."""
-
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 from src.hurtlex import HurtLexEntry, HurtLexLevel, HurtLexMatcher
 
@@ -28,6 +26,33 @@ class TestHurtLexMatcher(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.matcher = HurtLexMatcher(SAMPLE_LEXICON)
 
+    def test_match_text_and_match_texts(self) -> None:
+        mixed = self.matcher.match_text("morons\nand homophobic slurs")
+        self.assertEqual(
+            mixed,
+            [
+                HurtLexEntry(
+                    "homophobic slur",
+                    "om",
+                    HurtLexLevel.CONSERVATIVE,
+                    False
+                ),
+                HurtLexEntry("moron", "ddp", HurtLexLevel.CONSERVATIVE, True),
+            ],
+        )
+
+        batch = self.matcher.match_texts(["Have a nice day.", "What an ass."])
+        self.assertEqual(
+            batch,
+            [
+                [],
+                [
+                    HurtLexEntry("ass", "an", HurtLexLevel.INCLUSIVE, False),
+                    HurtLexEntry("ass", "asf", HurtLexLevel.INCLUSIVE, False),
+                ],
+            ],
+        )
+
     def test_load_lexicon_normalizes_and_deduplicates(self) -> None:
         tsv_content = (
             "id\tpos\tcategory\tstereotype\tlemma\tlevel\n"
@@ -47,14 +72,21 @@ class TestHurtLexMatcher(unittest.TestCase):
             {
                 "angry": [HurtLexEntry("angry", "svp", HurtLexLevel.INCLUSIVE, False)],
                 "barbarous": [
-                    HurtLexEntry("barbarous", "dmc", HurtLexLevel.CONSERVATIVE, True)
+                    HurtLexEntry(
+                        "barbarous",
+                        "dmc",
+                        HurtLexLevel.CONSERVATIVE,
+                        True
+                    )
                 ],
             },
         )
 
     def test_build_phrase_regex_pattern(self) -> None:
-        single_only = {"moron": [HurtLexEntry("moron", "ddp", HurtLexLevel.CONSERVATIVE, True)]}
-        self.assertIsNone(HurtLexMatcher._build_phrase_regex_pattern(single_only))
+        single_only = {"moron": [HurtLexEntry(
+            "moron", "ddp", HurtLexLevel.CONSERVATIVE, True)]}
+        self.assertIsNone(
+            HurtLexMatcher._build_phrase_regex_pattern(single_only))
 
         pattern = self.matcher.phrase_regex_pattern
         self.assertIsNotNone(pattern)
@@ -68,7 +100,8 @@ class TestHurtLexMatcher(unittest.TestCase):
         self.assertNotIn("ass", matched)
 
         # Plurals match via lemmatization; exact inflected forms match via raw form
-        doc = self.matcher.nlp_model("Those morons and bitches are fucking wrong.")
+        doc = self.matcher.nlp_model(
+            "Those morons and bitches are fucking wrong.")
         matched = self.matcher._find_token_matches(doc)
         self.assertEqual(matched, {"moron", "bitch", "fucking"})
 
@@ -81,29 +114,8 @@ class TestHurtLexMatcher(unittest.TestCase):
         # Punctuation keeps tokens separated across sentence boundaries
         boundary_text = "Not homophobic. Slurs are bad."
         boundary_doc = self.matcher.nlp_model(boundary_text)
-        self.assertEqual(self.matcher._find_phrase_matches(boundary_text, boundary_doc), set())
-
-    def test_match_text_and_match_texts(self) -> None:
-        mixed = self.matcher.match_text("morons\nand homophobic slurs")
-        self.assertEqual(
-            mixed,
-            [
-                HurtLexEntry("homophobic slur", "om", HurtLexLevel.CONSERVATIVE, False),
-                HurtLexEntry("moron", "ddp", HurtLexLevel.CONSERVATIVE, True),
-            ],
-        )
-
-        batch = self.matcher.match_texts(["Have a nice day.", "What an ass."])
-        self.assertEqual(
-            batch,
-            [
-                [],
-                [
-                    HurtLexEntry("ass", "an", HurtLexLevel.INCLUSIVE, False),
-                    HurtLexEntry("ass", "asf", HurtLexLevel.INCLUSIVE, False),
-                ],
-            ],
-        )
+        self.assertEqual(self.matcher._find_phrase_matches(
+            boundary_text, boundary_doc), set())
 
 
 if __name__ == "__main__":
