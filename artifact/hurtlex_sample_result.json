@@ -13,7 +13,9 @@
     ],
     "hurtlex_matches":[
 
-    ]
+    ],
+    "pred_conservative":false,
+    "pred_all":false
   },
   {
     "info_id":"eleoi1u",
@@ -31,14 +33,18 @@
       {
         "category":"asm",
         "lemma":"do",
-        "level":"conservative"
+        "level":"conservative",
+        "stereotype":false
       },
       {
         "category":"qas",
         "lemma":"power",
-        "level":"inclusive"
+        "level":"inclusive",
+        "stereotype":false
       }
-    ]
+    ],
+    "pred_conservative":true,
+    "pred_all":true
   },
   {
     "info_id":"emv9cft",
@@ -55,19 +61,24 @@
       {
         "category":"cds",
         "lemma":"nazi",
-        "level":"conservative"
+        "level":"conservative",
+        "stereotype":false
       },
       {
         "category":"cds",
         "lemma":"people",
-        "level":"conservative"
+        "level":"conservative",
+        "stereotype":false
       },
       {
         "category":"cds",
         "lemma":"people",
-        "level":"inclusive"
+        "level":"inclusive",
+        "stereotype":false
       }
-    ]
+    ],
+    "pred_conservative":true,
+    "pred_all":true
   },
   {
     "info_id":"bl73nk-post",
@@ -84,14 +95,18 @@
       {
         "category":"cds",
         "lemma":"people",
-        "level":"conservative"
+        "level":"conservative",
+        "stereotype":false
       },
       {
         "category":"cds",
         "lemma":"people",
-        "level":"inclusive"
+        "level":"inclusive",
+        "stereotype":false
       }
-    ]
+    ],
+    "pred_conservative":true,
+    "pred_all":true
   },
   {
     "info_id":"eoi0dx2",
@@ -110,13 +125,17 @@
       {
         "category":"cds",
         "lemma":"people",
-        "level":"conservative"
+        "level":"conservative",
+        "stereotype":false
       },
       {
         "category":"cds",
         "lemma":"people",
-        "level":"inclusive"
+        "level":"inclusive",
+        "stereotype":false
       }
-    ]
+    ],
+    "pred_conservative":true,
+    "pred_all":true
   }
 ]
