@@ -6,15 +6,17 @@ from sklearn.metrics import confusion_matrix, precision_recall_fscore_support
 
 def evaluate_predictions(
     df: pd.DataFrame,
-    pred_cols: dict[str, str],
+    pred_cols: list[str] | str,
+    target_col: str = "is_abusive",
 ) -> pd.DataFrame:
-    """Compare multiple prediction columns side by side against is_abusive."""
+    """Compare one or more prediction columns against the target column."""
 
+    cols = [pred_cols] if isinstance(pred_cols, str) else pred_cols
     rows = []
 
-    for mode, pred_col in pred_cols.items():
-        metrics = compute_metrics(df["is_abusive"], df[pred_col])
-        rows.append({"mode": mode, **metrics})
+    for pred_col in cols:
+        metrics = compute_metrics(df[target_col], df[pred_col])
+        rows.append({"pred_col": pred_col, **metrics})
 
     return pd.DataFrame(rows)
 
@@ -23,13 +25,14 @@ def evaluate_by_slice(
     df: pd.DataFrame,
     group_col: str,
     pred_col: str,
+    target_col: str = "is_abusive",
 ) -> pd.DataFrame:
     """Compute binary metrics broken down by a dataset slice column."""
 
     rows = []
 
     for group_val, group_df in df.groupby(group_col, sort=False):
-        metrics = compute_metrics(group_df["is_abusive"], group_df[pred_col])
+        metrics = compute_metrics(group_df[target_col], group_df[pred_col])
         rows.append({group_col: group_val, **metrics})
 
     return pd.DataFrame(rows)
