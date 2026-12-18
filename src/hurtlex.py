@@ -12,6 +12,26 @@ import spacy
 
 from src.config import HURTLEX_PATH
 
+HURTLEX_CATEGORY_NAMES: dict[str, str] = {
+    "ps": "negative stereotypes ethnic slurs",
+    "rci": "locations and demonyms",
+    "pa": "professions and occupations",
+    "ddf": "physical disabilities and diversity",
+    "ddp": "cognitive disabilities and diversity",
+    "dmc": "moral and behavioral defects",
+    "is": "words related to social and economic disadvantage",
+    "or": "plants",
+    "an": "animals",
+    "asm": "male genitalia",
+    "asf": "female genitalia",
+    "pr": "words related to prostitution",
+    "om": "words related to homosexuality",
+    "qas": "with potential negative connotations",
+    "cds": "derogatory words",
+    "re": "felonies and words related to crime and immoral behavior",
+    "svp": "words related to the seven deadly sins of the Christian tradition",
+}
+
 
 class HurtLexLevel(StrEnum):
     CONSERVATIVE = "conservative"
@@ -24,6 +44,17 @@ class HurtLexEntry:
     category: str
     level: HurtLexLevel
     stereotype: bool
+
+    @classmethod
+    def from_dict(cls, data: dict) -> Self:
+        """Cast a dictionary into a HurtLexEntry object."""
+
+        return cls(
+            lemma=str(data["lemma"]),
+            category=str(data["category"]),
+            level=HurtLexLevel(str(data["level"])),
+            stereotype=bool(data["stereotype"]),
+        )
 
 
 class HurtLexMatcher:
@@ -189,3 +220,31 @@ class HurtLexMatcher:
 
         return matches
 
+
+def predict_from_matches(
+    matches_series: pd.Series,
+    level: HurtLexLevel | str | None = None,
+) -> pd.Series:
+    """Return predictions based on HurtLex matches."""
+
+    predictions = []
+
+    for entries in matches_series:
+        kept = _filter_by_level(entries, level)
+        predictions.append(bool(kept))
+
+    return pd.Series(predictions, index=matches_series.index)
+
+
+def _filter_by_level(
+    entries: list[HurtLexEntry],
+    level: HurtLexLevel | str | None = None,
+) -> list[HurtLexEntry]:
+    """Filter HurtLexEntry by level."""
+
+    if level is None:
+        return list(entries)
+
+    target_level = HurtLexLevel(level)
+
+    return [entry for entry in entries if entry.level == target_level]
