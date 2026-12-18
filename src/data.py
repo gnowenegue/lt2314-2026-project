@@ -7,6 +7,18 @@ import pandas as pd
 
 from src.config import CAD_PATH
 
+ABUSIVE_LABELS = frozenset({
+    "IdentityDirectedAbuse",
+    "AffiliationDirectedAbuse",
+    "PersonDirectedAbuse",
+})
+
+NON_ABUSIVE_LABELS = frozenset({
+    "Neutral",
+    "CounterSpeech",
+    "Slur",
+})
+
 
 class ContextGroup(StrEnum):
     NO_PARENT = "no_parent"
@@ -14,11 +26,43 @@ class ContextGroup(StrEnum):
     MULTI_TURN = "multi_turn"
 
 
-ABUSIVE_LABELS = frozenset({
-    "IdentityDirectedAbuse",
-    "AffiliationDirectedAbuse",
-    "PersonDirectedAbuse",
-})
+def load_data(
+    split: str = "dev",
+    file_path: Path | str = CAD_PATH,
+) -> pd.DataFrame:
+    """Load and preprocess the dataset."""
+
+    full_df = pd.read_csv(file_path, sep="\t", keep_default_na=False)
+    split_df = full_df[full_df["split"] == split]
+
+    if split_df.empty:
+        raise ValueError(f"No rows found for split={split!r} in {file_path}")
+
+    # build parent links from the full dataset
+    # so that replies can still resolve parent posts
+    # that live in another split (e.g., exclude_empty)
+    parent_map = _build_parent_map(full_df)
+    records = [
+        _tabulate_data(info_id, group, parent_map)
+        for info_id, group in split_df.groupby("info_id", sort=False)
+    ]
+    return pd.DataFrame(records)
+
+
+def _build_parent_map(full_df: pd.DataFrame) -> dict[str, str | None]:
+    """Build a map with each info_id to its direct parent info_id (or None if top-level)."""
+
+    info_ids = set(full_df["info_id"])
+    dedup_df = full_df.drop_duplicates(subset=["info_id"])
+
+    return {
+        info_id: _resolve_parent_id(parent_id, info_ids)
+        for info_id, parent_id in zip(
+            dedup_df["info_id"],
+            dedup_df["info_id.parent"],
+            strict=True
+        )
+    }
 
 
 def _resolve_parent_id(parent_id: str, info_ids: set[str]) -> str | None:
@@ -43,57 +87,6 @@ def _resolve_parent_id(parent_id: str, info_ids: set[str]) -> str | None:
         return f"{parent_id}-title"
 
     return None
-
-
-def _build_parent_map(full_df: pd.DataFrame) -> dict[str, str | None]:
-    """Build a map with each info_id to its direct parent info_id (or None if top-level)."""
-
-    info_ids = set(full_df["info_id"])
-    dedup_df = full_df.drop_duplicates(subset=["info_id"])
-
-    return {
-        info_id: _resolve_parent_id(parent_id, info_ids)
-        for info_id, parent_id in zip(
-            dedup_df["info_id"], dedup_df["info_id.parent"], strict=True
-        )
-    }
-
-
-def _build_parent_chain(
-    info_id: str,
-    parent_map: dict[str, str | None],
-) -> list[str]:
-    """Build the chain from the top-level post down to the direct parent."""
-
-    chain: list[str] = []
-    parent = parent_map.get(info_id)
-
-    while parent is not None and parent != info_id and parent not in chain:
-        chain.append(parent)
-        parent = parent_map.get(parent)
-
-    return list(reversed(chain))
-
-
-def _get_context_group(depth: int) -> ContextGroup:
-    """Classify a comment by how many parent turns exist above it."""
-
-    if depth < 0:
-        raise ValueError(f"depth must be non-negative, got {depth}")
-
-    if depth == 0:
-        return ContextGroup.NO_PARENT
-
-    if depth == 1:
-        return ContextGroup.SINGLE_PARENT
-
-    return ContextGroup.MULTI_TURN
-
-
-def _clean_text(text: str) -> str:
-    """Replace CAD's [linebreak] placeholder with a newline character."""
-
-    return text.replace("[linebreak]", "\n")
 
 
 def _tabulate_data(
@@ -121,23 +114,38 @@ def _tabulate_data(
     }
 
 
-def load_data(
-    split: str = "dev",
-    file_path: Path | str = CAD_PATH,
-) -> pd.DataFrame:
-    """Load and preprocess the dataset."""
+def _build_parent_chain(
+    info_id: str,
+    parent_map: dict[str, str | None],
+) -> list[str]:
+    """Build the chain from the top-level post down to the direct parent."""
 
-    full_df = pd.read_csv(file_path, sep="\t", keep_default_na=False)
-    split_df = full_df[full_df["split"] == split]
+    chain: list[str] = []
+    parent = parent_map.get(info_id)
 
-    if split_df.empty:
-        raise ValueError(f"No rows found for split={split!r} in {file_path}")
+    while parent is not None and parent != info_id and parent not in chain:
+        chain.append(parent)
+        parent = parent_map.get(parent)
 
-    # Build parent links from the full dataset so replies can still resolve
-    # parent posts that live in another split (e.g., exclude_empty).
-    parent_map = _build_parent_map(full_df)
-    records = [
-        _tabulate_data(info_id, group, parent_map)
-        for info_id, group in split_df.groupby("info_id", sort=False)
-    ]
-    return pd.DataFrame(records)
+    return list(reversed(chain))
+
+
+def _clean_text(text: str) -> str:
+    """Replace CAD's [linebreak] placeholder with a newline character."""
+
+    return text.replace("[linebreak]", "\n")
+
+
+def _get_context_group(depth: int) -> ContextGroup:
+    """Classify a comment by how many parent turns exist above it."""
+
+    if depth < 0:
+        raise ValueError(f"depth must be non-negative, got {depth}")
+
+    if depth == 0:
+        return ContextGroup.NO_PARENT
+
+    if depth == 1:
+        return ContextGroup.SINGLE_PARENT
+
+    return ContextGroup.MULTI_TURN
