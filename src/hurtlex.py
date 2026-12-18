@@ -1,10 +1,10 @@
 """Level 1 word-level filtering using HurtLex (v1.2)."""
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-import re
 from typing import Self
 
 import pandas as pd
@@ -51,6 +51,26 @@ class HurtLexMatcher:
             spacy_model=spacy_model,
         )
 
+    def match_text(self, text: str) -> list[HurtLexEntry]:
+        """Match a single comment string against HurtLex."""
+
+        doc = self.nlp_model(text)
+        return self._match_doc(text, doc)
+
+    def match_texts(
+        self,
+        texts: list[str],
+        batch_size: int = 256,
+    ) -> list[list[HurtLexEntry]]:
+        """Match a list of comment strings efficiently with spaCy's pipe."""
+
+        docs = self.nlp_model.pipe(texts, batch_size=batch_size)
+
+        return [
+            self._match_doc(text, doc)
+            for text, doc in zip(texts, docs, strict=True)
+        ]
+
     @staticmethod
     def _load_lexicon(hurtlex_path: Path | str) -> dict[str, list[HurtLexEntry]]:
         df = pd.read_csv(hurtlex_path, sep="\t", keep_default_na=False)
@@ -66,7 +86,8 @@ class HurtLexMatcher:
 
             raw_stereotype = str(row.stereotype).strip().lower()
             if raw_stereotype not in {"yes", "no"}:
-                raise ValueError(f"Invalid stereotype value: {row.stereotype!r}")
+                raise ValueError(
+                    f"Invalid stereotype value: {row.stereotype!r}")
 
             entry = HurtLexEntry(
                 lemma=lemma,
@@ -76,7 +97,7 @@ class HurtLexMatcher:
             )
 
             # HurtLex can repeat the same (lemma, category, level, stereotype)
-            # across different POS tags; keep each unique entry once.
+            # so keep each unique entry once
             if entry not in lemma_dictionary[lemma]:
                 lemma_dictionary[lemma].append(entry)
 
@@ -96,9 +117,20 @@ class HurtLexMatcher:
 
         phrases.sort(key=len, reverse=True)
         joined = "|".join(re.escape(p) for p in phrases)
-        # Use (?<!\w)...(?!\w) instead of \b so entries starting or ending with
-        # punctuation/symbols (e.g. "prof.", "ewww!") still match cleanly.
+        # use (?<!\w)...(?!\w) instead of \b so entries starting or ending with
+        # punctuation/symbols (e.g. "prof.", "ewww!") still match cleanly
         return re.compile(rf"(?<!\w)(?:{joined})(?!\w)")
+
+    def _match_doc(self, text: str, doc: spacy.tokens.Doc) -> list[HurtLexEntry]:
+        token_matches = self._find_token_matches(doc)
+        phrase_matches = self._find_phrase_matches(text, doc)
+        all_matches = token_matches.union(phrase_matches)
+
+        return [
+            entry
+            for lemma in sorted(all_matches)
+            for entry in self.lemma_dictionary[lemma]
+        ]
 
     def _find_token_matches(self, doc: spacy.tokens.Doc) -> set[str]:
         """Match single tokens by both raw form and spaCy lemma."""
@@ -141,7 +173,7 @@ class HurtLexMatcher:
             lemma_tokens.append(token.lemma_.lower())
 
         matches: set[str] = set()
-        # Search three normalized views of the comment:
+        # search three normalized views of the comment:
         # 1. Raw lowercase text preserves hyphenated entries (e.g. "ass-kisser").
         # 2. Space-joined raw tokens normalize newlines and irregular whitespace.
         # 3. Space-joined lemmas match inflected multi-word phrases.
@@ -157,33 +189,3 @@ class HurtLexMatcher:
 
         return matches
 
-    def _match_doc(self, text: str, doc: spacy.tokens.Doc) -> list[HurtLexEntry]:
-        token_matches = self._find_token_matches(doc)
-        phrase_matches = self._find_phrase_matches(text, doc)
-        all_matches = token_matches.union(phrase_matches)
-
-        return [
-            entry
-            for lemma in sorted(all_matches)
-            for entry in self.lemma_dictionary[lemma]
-        ]
-
-    def match_text(self, text: str) -> list[HurtLexEntry]:
-        """Match a single comment string against HurtLex."""
-
-        doc = self.nlp_model(text)
-        return self._match_doc(text, doc)
-
-    def match_texts(
-        self,
-        texts: list[str],
-        batch_size: int = 256,
-    ) -> list[list[HurtLexEntry]]:
-        """Match a list of comment strings efficiently with spaCy's pipe."""
-
-        docs = self.nlp_model.pipe(texts, batch_size=batch_size)
-
-        return [
-            self._match_doc(text, doc)
-            for text, doc in zip(texts, docs, strict=True)
-        ]
