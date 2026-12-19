@@ -6,12 +6,12 @@ Course Syllabus: <https://www.gu.se/en/study-gothenburg/language-technology-reso
 
 ## Diary
 
-- [Writing Diary](doc/diary/)
+- [Writing Diary](docs/diary/)
 
 ## Project Tracking
 
-- [Progress Tracking](doc/progress.md)
-- [Project Todo List](doc/todos.md)
+- [Progress Tracking](docs/progress.md)
+- [Project Todo List](docs/todos.md)
 
 ## Resources
 
