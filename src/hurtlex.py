@@ -38,6 +38,19 @@ class HurtLexLevel(StrEnum):
     INCLUSIVE = "inclusive"
 
 
+def _parse_stereotype(value: object) -> bool:
+    """Parse a stereotype flag that is a bool or a "yes"/"no" string."""
+
+    if isinstance(value, bool):
+        return value
+
+    text = str(value).strip().lower()
+    if text not in {"yes", "no"}:
+        raise ValueError(f"Invalid stereotype value: {value!r}")
+
+    return text == "yes"
+
+
 @dataclass(frozen=True)
 class HurtLexEntry:
     lemma: str
@@ -47,13 +60,13 @@ class HurtLexEntry:
 
     @classmethod
     def from_dict(cls, data: dict) -> Self:
-        """Cast a dictionary into a HurtLexEntry object."""
+        """Build a HurtLexEntry from a dict, normalizing the lemma."""
 
         return cls(
-            lemma=str(data["lemma"]),
-            category=str(data["category"]),
-            level=HurtLexLevel(str(data["level"])),
-            stereotype=bool(data["stereotype"]),
+            lemma=str(data["lemma"]).strip().lower(),
+            category=str(data["category"]).strip(),
+            level=HurtLexLevel(str(data["level"]).strip()),
+            stereotype=_parse_stereotype(data["stereotype"]),
         )
 
 
@@ -62,14 +75,12 @@ class HurtLexMatcher:
 
     def __init__(
         self,
-        lemma_dictionary: dict[str, list[HurtLexEntry]],
+        lexicon: dict[str, list[HurtLexEntry]],
         spacy_model: str = "en_core_web_sm",
     ) -> None:
-        self.lemma_dictionary = lemma_dictionary
+        self.lexicon = lexicon
         self.nlp_model = spacy.load(spacy_model, disable=["parser", "ner"])
-        self.phrase_regex_pattern = self._build_phrase_regex_pattern(
-            self.lemma_dictionary
-        )
+        self.phrase_regex_pattern = self._build_phrase_regex_pattern(self.lexicon)
 
     @classmethod
     def from_tsv(
@@ -77,8 +88,10 @@ class HurtLexMatcher:
         hurtlex_path: Path | str = HURTLEX_PATH,
         spacy_model: str = "en_core_web_sm",
     ) -> Self:
+        """Create a matcher from the HurtLex TSV file."""
+
         return cls(
-            lemma_dictionary=cls._load_lexicon(hurtlex_path),
+            lexicon=cls._load_lexicon(hurtlex_path),
             spacy_model=spacy_model,
         )
 
@@ -98,50 +111,38 @@ class HurtLexMatcher:
         docs = self.nlp_model.pipe(texts, batch_size=batch_size)
 
         return [
-            self._match_doc(text, doc)
-            for text, doc in zip(texts, docs, strict=True)
+            self._match_doc(text, doc) for text, doc in zip(texts, docs, strict=True)
         ]
 
     @staticmethod
     def _load_lexicon(hurtlex_path: Path | str) -> dict[str, list[HurtLexEntry]]:
+        """Load HurtLex into a map from each lemma to its entries."""
+
         df = pd.read_csv(hurtlex_path, sep="\t", keep_default_na=False)
-        lemma_dictionary: defaultdict[
-            str, list[HurtLexEntry]
-        ] = defaultdict(list)
+        lexicon: defaultdict[str, list[HurtLexEntry]] = defaultdict(list)
 
-        for row in df.itertuples(index=False):
-            lemma = str(row.lemma).strip().lower()
+        for row in df.to_dict("records"):
+            entry = HurtLexEntry.from_dict(row)
 
-            if not lemma:
+            if not entry.lemma:
                 continue
-
-            raw_stereotype = str(row.stereotype).strip().lower()
-            if raw_stereotype not in {"yes", "no"}:
-                raise ValueError(
-                    f"Invalid stereotype value: {row.stereotype!r}")
-
-            entry = HurtLexEntry(
-                lemma=lemma,
-                category=str(row.category).strip(),
-                level=HurtLexLevel(str(row.level).strip()),
-                stereotype=(raw_stereotype == "yes"),
-            )
 
             # HurtLex can repeat the same (lemma, category, level, stereotype)
             # so keep each unique entry once
-            if entry not in lemma_dictionary[lemma]:
-                lemma_dictionary[lemma].append(entry)
+            if entry not in lexicon[entry.lemma]:
+                lexicon[entry.lemma].append(entry)
 
-        return dict(lemma_dictionary)
+        return dict(lexicon)
 
     @staticmethod
     def _build_phrase_regex_pattern(
-        lemma_dictionary: dict[str, list[HurtLexEntry]],
+        lexicon: dict[str, list[HurtLexEntry]],
     ) -> re.Pattern[str] | None:
-        phrases = [
-            lemma for lemma in lemma_dictionary
-            if " " in lemma or not lemma.isalnum()
-        ]
+        """Build one regex for every entry that is not a single plain word."""
+
+        # multi-word, hyphenated or punctuated entries can't be matched
+        # token by token, so they go through the regex instead
+        phrases = [lemma for lemma in lexicon if not lemma.isalnum()]
 
         if not phrases:
             return None
@@ -157,11 +158,7 @@ class HurtLexMatcher:
         phrase_matches = self._find_phrase_matches(text, doc)
         all_matches = token_matches.union(phrase_matches)
 
-        return [
-            entry
-            for lemma in sorted(all_matches)
-            for entry in self.lemma_dictionary[lemma]
-        ]
+        return [entry for lemma in sorted(all_matches) for entry in self.lexicon[lemma]]
 
     def _find_token_matches(self, doc: spacy.tokens.Doc) -> set[str]:
         """Match single tokens by both raw form and spaCy lemma."""
@@ -175,10 +172,10 @@ class HurtLexMatcher:
             raw_text = token.text.lower()
             lemma = token.lemma_.lower()
 
-            if raw_text in self.lemma_dictionary:
+            if raw_text in self.lexicon:
                 matches.add(raw_text)
 
-            if lemma in self.lemma_dictionary:
+            if lemma in self.lexicon:
                 matches.add(lemma)
 
         return matches
@@ -230,17 +227,17 @@ def predict_from_matches(
     predictions = []
 
     for entries in matches_series:
-        kept = _filter_by_level(entries, level)
-        predictions.append(bool(kept))
+        matching_entries = filter_by_level(entries, level)
+        predictions.append(bool(matching_entries))
 
     return pd.Series(predictions, index=matches_series.index)
 
 
-def _filter_by_level(
+def filter_by_level(
     entries: list[HurtLexEntry],
     level: HurtLexLevel | str | None = None,
 ) -> list[HurtLexEntry]:
-    """Filter HurtLexEntry by level."""
+    """Filter HurtLexEntry items by level."""
 
     if level is None:
         return list(entries)
