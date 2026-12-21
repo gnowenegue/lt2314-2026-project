@@ -19,6 +19,7 @@ dev = [
     "jupytext>=1.19.8",
     "nbstripout>=0.9.2",
     "pytest>=9.2.0",
+    "ruff>=0.17.8",
 ]
 
 [build-system]
@@ -30,3 +31,14 @@ packages = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 88
+
+[tool.ruff.format]
+# preview keeps "hugging" brackets like pd.DataFrame([ ... ])
+preview = true
+
+[tool.ruff.lint]
+# E/W: pycodestyle, F: unused code, I: import sorting, UP: modern syntax
+select = ["E", "W", "F", "I", "UP"]
