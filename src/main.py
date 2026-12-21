@@ -56,37 +56,37 @@ df = load_data(split=SPLIT)
 
 print(f"Split: {SPLIT} | Total comments: {len(df):,d}")
 print(f"Abusive: {df['is_abusive'].sum():,d} ({df['is_abusive'].mean():.2%})")
-print(
-    f"Non-abusive: {(~df['is_abusive']).sum():,d} ({(~df['is_abusive']).mean():.2%})"
-)
+print(f"Non-abusive: {(~df['is_abusive']).sum():,d} ({(~df['is_abusive']).mean():.2%})")
 
 
-def format_counts(series: pd.Series) -> str:
+def format_count_table(series: pd.Series) -> str:
     counts = series.value_counts()
-    return pd.DataFrame({
-        "count": counts.map("{:,}".format),
-        "percentage": (counts / len(series)).map("({:.2%})".format),
-    }).rename_axis(None).to_string(header=False)
+    return (
+        pd
+        .DataFrame({
+            "count": counts.map("{:,}".format),
+            "percentage": (counts / len(series)).map("({:.2%})".format),
+        })
+        .rename_axis(None)
+        .to_string(header=False)
+    )
 
 
 print("\nContext groups:")
-print(format_counts(df["context_group"]))
+print(format_count_table(df["context_group"]))
 
 print("\nNeeds previous context (annotation_Context == PreviousContent):")
-print(format_counts(df["needs_context"]))
+print(format_count_table(df["needs_context"]))
 
 # %% [markdown]
 # ### Load HurtLex lexicon and matcher
 
 # %%
 hurtlex_matcher = HurtLexMatcher.from_tsv()
-total_hurtlex_entries = sum(
-    len(value)
-    for value in hurtlex_matcher.lemma_dictionary.values()
-)
+total_hurtlex_entries = sum(len(value) for value in hurtlex_matcher.lexicon.values())
 
 print(
-    f"Loaded HurtLex EN: {len(hurtlex_matcher.lemma_dictionary):,d} unique lemmas | "
+    f"Loaded HurtLex EN: {len(hurtlex_matcher.lexicon):,d} unique lemmas | "
     f"{total_hurtlex_entries:,d} total entries"
 )
 
@@ -94,36 +94,34 @@ print(
 # %% [markdown]
 # #### Runs the HurtLex filtering
 
+
 # %%
-def _parse_hurtlex_entry(raw_matches: list[dict]) -> list[HurtLexEntry]:
+def _parse_hurtlex_entries(raw_matches: list[dict]) -> list[HurtLexEntry]:
     return [HurtLexEntry.from_dict(item) for item in raw_matches]
 
 
-def run_hurtlex_filter(
+def run_hurtlex_matching(
     input_df: pd.DataFrame,
     matcher: HurtLexMatcher,
     output_path: Path,
-    force: bool = False
+    force: bool = False,
 ) -> pd.DataFrame:
     """Run HurtLex matching on a DataFrame and save the results to JSON."""
 
     if output_path.exists() and not force:
         cached_df = pd.read_json(output_path)
         cached_df["hurtlex_matches"] = cached_df["hurtlex_matches"].apply(
-            _parse_hurtlex_entry
+            _parse_hurtlex_entries
         )
         print(f"Loaded cached Level 1 filtering result from {output_path}")
         return cached_df
 
     filtered_df = input_df.copy()
-    filtered_df["hurtlex_matches"] = matcher.match_texts(
-        input_df["text"].tolist()
-    )
+    filtered_df["hurtlex_matches"] = matcher.match_texts(input_df["text"].tolist())
     filtered_df["pred_conservative"] = predict_from_matches(
         filtered_df["hurtlex_matches"], level="conservative"
     )
-    filtered_df["pred_all"] = predict_from_matches(
-        filtered_df["hurtlex_matches"])
+    filtered_df["pred_all"] = predict_from_matches(filtered_df["hurtlex_matches"])
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     filtered_df.to_json(output_path, orient="records", indent=2)
@@ -133,14 +131,11 @@ def run_hurtlex_filter(
 
 
 sample_df = df.sample(5, random_state=RANDOM_SEED)
-sample_result_df = run_hurtlex_filter(
-    sample_df,
-    hurtlex_matcher,
-    HURTLEX_SAMPLE_FILTER_PATH,
-    False
+sample_result_df = run_hurtlex_matching(
+    sample_df, hurtlex_matcher, HURTLEX_SAMPLE_FILTER_PATH, False
 )
 
-result_df = run_hurtlex_filter(df, hurtlex_matcher, HURTLEX_FILTER_PATH, False)
+result_df = run_hurtlex_matching(df, hurtlex_matcher, HURTLEX_FILTER_PATH, False)
 
 # %% [markdown]
 # ### Evaluation metrics on level 1
