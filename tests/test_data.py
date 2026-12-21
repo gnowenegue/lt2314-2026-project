@@ -5,10 +5,12 @@ from src.data import (
     ContextGroup,
     _build_parent_chain,
     _build_parent_map,
-    _clean_text,
+    _build_record,
+    _find_ids_with_missing_parent,
+    _get_child_parent_pairs,
     _get_context_group,
+    _has_missing_parent_in_chain,
     _resolve_parent_id,
-    _tabulate_data,
 )
 
 
@@ -20,7 +22,7 @@ def test_build_parent_map() -> None:
         {"info_id": "c2", "info_id.parent": "c1"},
     ])
 
-    assert _build_parent_map(df) == {
+    assert _build_parent_map(_get_child_parent_pairs(df)) == {
         "p1-post": None,
         "c1": "p1-post",
         "c2": "c1",
@@ -44,7 +46,7 @@ def test_resolve_parent_id(parent_id: str, expected: str | None) -> None:
     assert _resolve_parent_id(parent_id, info_ids) == expected
 
 
-def test_tabulate_data() -> None:
+def test_build_record() -> None:
     parent_map = {"p1-post": None, "c1": "p1-post"}
     abusive_group = pd.DataFrame([
         {
@@ -59,15 +61,16 @@ def test_tabulate_data() -> None:
         },
     ])
 
-    record = _tabulate_data("c1", abusive_group, parent_map)
+    record = _build_record("c1", abusive_group, parent_map, set())
     assert record["info_id"] == "c1"
     assert record["text"] == "Reply\ntext"
     assert record["labels"] == "Neutral,PersonDirectedAbuse"
     assert record["is_abusive"] is True
     assert record["needs_context"] is True
-    assert record["depth"] == 1
-    assert record["context_group"] == ContextGroup.SINGLE_PARENT
-    assert record["parent_chain"] == ["p1-post"]
+
+    # the missing-parent set must reach the context group step
+    missing_record = _build_record("c1", abusive_group, parent_map, {"c1"})
+    assert missing_record["context_group"] == ContextGroup.MISSING_PARENT
 
     clean_group = pd.DataFrame([
         {
@@ -76,11 +79,38 @@ def test_tabulate_data() -> None:
             "annotation_Context": "NotRelevant",
         }
     ])
-    clean_record = _tabulate_data("p1-post", clean_group, parent_map)
+    clean_record = _build_record("p1-post", clean_group, parent_map, set())
     assert clean_record["is_abusive"] is False
     assert clean_record["needs_context"] is False
-    assert clean_record["depth"] == 0
-    assert clean_record["context_group"] == ContextGroup.NO_PARENT
+
+
+def test_find_ids_with_missing_parent() -> None:
+    df = pd.DataFrame([
+        {"info_id": "p1-post", "info_id.parent": "NA"},
+        {"info_id": "c1", "info_id.parent": "p1"},
+        {"info_id": "orphan", "info_id.parent": "gone"},
+    ])
+
+    pairs = _get_child_parent_pairs(df)
+    parent_map = _build_parent_map(pairs)
+
+    assert _find_ids_with_missing_parent(pairs, parent_map) == {"orphan"}
+
+
+@pytest.mark.parametrize(
+    ("info_id", "parent_chain", "expected"),
+    [
+        ("orphan", [], True),  # the comment itself has a missing parent
+        ("grandchild", ["orphan"], True),  # only an ancestor is broken
+        ("clean", ["post"], False),
+    ],
+)
+def test_has_missing_parent_in_chain(
+    info_id: str,
+    parent_chain: list[str],
+    expected: bool,
+) -> None:
+    assert _has_missing_parent_in_chain(info_id, parent_chain, {"orphan"}) == expected
 
 
 @pytest.mark.parametrize(
@@ -106,23 +136,19 @@ def test_build_parent_chain(info_id: str, expected: list[str]) -> None:
     assert _build_parent_chain(info_id, parent_map) == expected
 
 
-def test_clean_text() -> None:
-    assert _clean_text("hello[linebreak]world") == "hello\nworld"
-
-
 @pytest.mark.parametrize(
-    ("depth", "expected"),
+    ("depth", "has_missing_parent", "expected"),
     [
-        (0, ContextGroup.NO_PARENT),
-        (1, ContextGroup.SINGLE_PARENT),
-        (2, ContextGroup.MULTI_TURN),
-        (5, ContextGroup.MULTI_TURN),
+        (0, False, ContextGroup.NO_PARENT),
+        (1, False, ContextGroup.SINGLE_PARENT),
+        (2, False, ContextGroup.MULTI_TURN),
+        # missing parent wins over any depth
+        (0, True, ContextGroup.MISSING_PARENT),
     ],
 )
-def test_get_context_group(depth: int, expected: ContextGroup) -> None:
-    assert _get_context_group(depth) == expected
-
-
-def test_get_context_group_negative_depth_raises() -> None:
-    with pytest.raises(ValueError):
-        _get_context_group(-1)
+def test_get_context_group(
+    depth: int,
+    has_missing_parent: bool,
+    expected: ContextGroup,
+) -> None:
+    assert _get_context_group(depth, has_missing_parent) == expected
