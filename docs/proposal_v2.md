@@ -43,11 +43,11 @@ Using the **Contextual Abuse Dataset** as a human-labeled gold standard and **Hu
 
 ## Evaluation
 
-- **Scores Against the Gold Standard:** Compute Precision, Recall, and F1-score for both the `conservative` and `inclusive` runs against CAD's human labels, and break down errors into **missed abuse (false negatives)** and **false alarms (false positives)**.
+- **Scores Against the Gold Standard:** Compute Precision, Recall, and F1-score for both the `conservative` and `conservative + inclusive` runs against CAD's human labels, and break down errors into **missed abuse (false negatives)** and **false alarms (false positives)**.
 - **Breakdown of Errors:**
   - Which HurtLex categories cause the most false alarms, by count and by share of their flags?
   - Which abuse types are missed most often, and how often are `CounterSpeech` and `Slur` comments wrongly flagged as abusive?
-  - Among abusive comments, compare how much abuse is missed when human annotators needed context versus when they did not. CAD only marks context need on abusive and `CounterSpeech` comments, so false alarms are not compared this way.
+  - Among abusive comments, compare how much abuse is missed when human annotators needed context versus when they did not. For non-abusive comments, CAD's context flag is fixed by the label, so false alarms are not compared this way.
 - **Error Analysis:** Group the sampled mistakes into clear failure types to show what still causes missed abuse and false alarms in word filtering, and what a context-aware system would need to handle.
 
 ---

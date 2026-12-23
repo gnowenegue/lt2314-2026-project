@@ -12,8 +12,9 @@
   - `no_parent` (`depth = 0`)
   - `single_parent` (`depth = 1`)
   - `multi_turn` (`depth >= 2`)
+  - `missing_parent` (a parent somewhere up the chain is not in the dataset)
 
-## Level 1: Word level
+## Run experiment
 
 ### HurtLex (`src/hurtlex.py`)
 
@@ -21,15 +22,17 @@
 - Deduplicate entries
 - Load spaCy (`en_core_web_sm`) for tokenization and lemmatization
 - Match comments against HurtLex for single tokens (raw + lemma) and multi-word/hyphenated phrases
-- Filter matches by `level` (`conservative` vs. `inclusive`) and generate binary predictions
+- Make binary predictions for two runs: `conservative` only and `conservative + inclusive`
 
----
-<!--
+## Evaluation
 
-## Level 2: Sentence level
+### Metrics (`src/metrics.py`)
 
-## Level 3: Conversation level
+- Compute precision, recall, F1, macro-F1, FPR and FNR for both runs
+- Break down results by context group, and missed abuse by context need and CAD label
+- Break down false alarms by CAD label, HurtLex category and lemma
+- Sample missed abuse and false alarms to CSV for manual error analysis
 
-## Paper
+### Status
 
--->
+- Run on the `dev` split only; the `test` run and manual error analysis are still to do

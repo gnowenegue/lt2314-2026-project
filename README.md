@@ -10,8 +10,9 @@ Course Syllabus: <https://www.gu.se/en/study-gothenburg/language-technology-reso
 
 ## Project Tracking
 
+- [Project Proposal (v2)](docs/proposal_v2.md)
 - [Progress Tracking](docs/progress.md)
-- [Project Todo List](docs/todos.md)
+- [Project Todo List (v2)](docs/todos_v2.md)
 
 ## Resources
 
