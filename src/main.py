@@ -30,9 +30,12 @@ from src.config import OUTPUT_DIR
 from src.data import load_data
 from src.hurtlex import HurtLexEntry, HurtLexMatcher, predict_from_matches
 from src.metrics import (
-    compute_metrics,
     evaluate_by_slice,
-    evaluate_predictions
+    evaluate_predictions,
+    false_alarms_by_category,
+    false_alarms_by_label,
+    false_alarms_by_lemma,
+    missed_abuse_by_label,
 )
 
 # %% [markdown]
@@ -160,3 +163,28 @@ evaluate_by_slice(result_df, "context_group", "pred_all").round(4)
 # %%
 # Break down by whether human annotators needed previous context (True / False)
 evaluate_by_slice(result_df, "needs_context", "pred_all").round(4)
+
+# %%
+# same split, but on abusive comments only. CAD marks context need only on
+# abusive and CounterSpeech comments, so only missed abuse (recall / FNR) is
+# a fair comparison here
+abusive_result_df = result_df[result_df["is_abusive"]]
+evaluate_by_slice(abusive_result_df, "needs_context", "pred_all")[
+    ["needs_context", "total", "tp", "fn", "recall", "fnr"]
+].round(4)
+
+# %%
+# Break down missed abuse across abusive CAD gold labels
+missed_abuse_by_label(result_df, "pred_all").round(4)
+
+# %%
+# Break down false alarms across non-abusive CAD gold labels
+false_alarms_by_label(result_df, "pred_all").round(4)
+
+# %%
+# Rank HurtLex categories triggering false alarms (all matches)
+false_alarms_by_category(result_df).round(4)
+
+# %%
+# Rank top 20 HurtLex lemmas triggering false alarms (all matches)
+false_alarms_by_lemma(result_df, top_n=20).round(4)
