@@ -7,8 +7,8 @@ from src.data import (
     _build_parent_map,
     _build_record,
     _find_ids_with_missing_parent,
-    _get_child_parent_pairs,
     _get_context_group,
+    _get_raw_parent_ids,
     _has_missing_parent_in_chain,
     _resolve_parent_id,
 )
@@ -22,7 +22,7 @@ def test_build_parent_map() -> None:
         {"info_id": "c2", "info_id.parent": "c1"},
     ])
 
-    assert _build_parent_map(_get_child_parent_pairs(df)) == {
+    assert _build_parent_map(_get_raw_parent_ids(df)) == {
         "p1-post": None,
         "c1": "p1-post",
         "c2": "c1",
@@ -91,10 +91,10 @@ def test_find_ids_with_missing_parent() -> None:
         {"info_id": "orphan", "info_id.parent": "gone"},
     ])
 
-    pairs = _get_child_parent_pairs(df)
-    parent_map = _build_parent_map(pairs)
+    raw_parent_ids = _get_raw_parent_ids(df)
+    parent_map = _build_parent_map(raw_parent_ids)
 
-    assert _find_ids_with_missing_parent(pairs, parent_map) == {"orphan"}
+    assert _find_ids_with_missing_parent(raw_parent_ids, parent_map) == {"orphan"}
 
 
 @pytest.mark.parametrize(

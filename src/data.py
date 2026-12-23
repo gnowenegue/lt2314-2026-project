@@ -1,5 +1,6 @@
 """Load and preprocess the Contextual Abuse Dataset (CAD v1.1)."""
 
+from collections.abc import Collection
 from enum import StrEnum
 from pathlib import Path
 
@@ -13,19 +14,13 @@ ABUSIVE_LABELS = frozenset({
     "PersonDirectedAbuse",
 })
 
-# CAD's "Slur" label means a non-hateful use of a slur (e.g. reclaimed or
-# quoted), so it counts as non-abusive
+
+# Slur marks a non-hateful use of a slur, so it is not abuse
 NON_ABUSIVE_LABELS = frozenset({
     "Neutral",
     "CounterSpeech",
     "Slur",
 })
-
-
-def is_abusive_label_set(labels: list[str]) -> bool:
-    """True if any label is abusive. Used for both gold labels and predictions."""
-
-    return any(label in ABUSIVE_LABELS for label in labels)
 
 
 class ContextGroup(StrEnum):
@@ -39,7 +34,9 @@ def load_data(
     split: str = "dev",
     cad_path: Path | str = CAD_PATH,
 ) -> pd.DataFrame:
-    full_df = pd.read_csv(cad_path, sep="\t", keep_default_na=False)
+    """Load CAD data for a specific split, with one row per info_id."""
+
+    full_df = _read_cad(cad_path)
     split_df = full_df[full_df["split"] == split]
 
     if split_df.empty:
@@ -48,11 +45,9 @@ def load_data(
     # build parent links from the full dataset
     # so that replies can still resolve parent posts
     # that live in another split (e.g., exclude_empty)
-    child_parent_pairs = _get_child_parent_pairs(full_df)
-    parent_map = _build_parent_map(child_parent_pairs)
-    ids_with_missing_parent = _find_ids_with_missing_parent(
-        child_parent_pairs, parent_map
-    )
+    raw_parent_ids = _get_raw_parent_ids(full_df)
+    parent_map = _build_parent_map(raw_parent_ids)
+    ids_with_missing_parent = _find_ids_with_missing_parent(raw_parent_ids, parent_map)
 
     records = [
         _build_record(info_id, group, parent_map, ids_with_missing_parent)
@@ -62,33 +57,61 @@ def load_data(
     return pd.DataFrame(records)
 
 
-def _get_child_parent_pairs(full_df: pd.DataFrame) -> list[tuple[str, str]]:
-    """Return one (info_id, info_id.parent) pair per unique comment.
+def load_text_lookup(cad_path: Path | str = CAD_PATH) -> dict[str, str]:
+    """Map every info_id in CAD (all splits) to its cleaned text.
 
-    Parent IDs are stripped here so later steps can compare them directly.
+    Used to read parent comments, which can live in another split.
     """
+
+    full_df = _read_cad(cad_path)
+    dedup_df = full_df.drop_duplicates(subset=["info_id"])
+
+    text_lookup = {
+        info_id: _clean_text(text)
+        for info_id, text in zip(
+            dedup_df["info_id"], dedup_df["meta_text"], strict=True
+        )
+    }
+
+    # many posts have an empty body, so show their title instead
+    for info_id, text in text_lookup.items():
+        if info_id.endswith("-post") and not text.strip():
+            title_id = info_id.removesuffix("-post") + "-title"
+            text_lookup[info_id] = text_lookup.get(title_id, "")
+
+    return text_lookup
+
+
+def _read_cad(cad_path: Path | str) -> pd.DataFrame:
+    """Read the raw CAD file."""
+
+    # no strings will be parsed as NaN
+    full_df = pd.read_csv(cad_path, sep="\t", keep_default_na=False)
+
+    for column in ["info_id", "info_id.parent"]:
+        full_df[column] = full_df[column].str.strip()
+
+    return full_df
+
+
+def _get_raw_parent_ids(full_df: pd.DataFrame) -> dict[str, str]:
+    """Map each info_id to its raw info_id.parent value."""
 
     dedup_df = full_df.drop_duplicates(subset=["info_id"])
 
-    return list(
-        zip(dedup_df["info_id"], dedup_df["info_id.parent"].str.strip(), strict=True)
-    )
+    return dict(zip(dedup_df["info_id"], dedup_df["info_id.parent"], strict=True))
 
 
-def _build_parent_map(
-    child_parent_pairs: list[tuple[str, str]],
-) -> dict[str, str | None]:
+def _build_parent_map(raw_parent_ids: dict[str, str]) -> dict[str, str | None]:
     """Map each info_id to its direct parent (None if top-level or missing)."""
 
-    info_ids = {info_id for info_id, _ in child_parent_pairs}
-
     return {
-        info_id: _resolve_parent_id(parent_id, info_ids)
-        for info_id, parent_id in child_parent_pairs
+        info_id: _resolve_parent_id(parent_id, raw_parent_ids.keys())
+        for info_id, parent_id in raw_parent_ids.items()
     }
 
 
-def _resolve_parent_id(parent_id: str, info_ids: set[str]) -> str | None:
+def _resolve_parent_id(parent_id: str, info_ids: Collection[str]) -> str | None:
     """Resolve a parent ID to its matching info_id, handling -post/-title suffixes.
 
     In CAD, a reply's info_id.parent stores the bare Reddit submission ID,
@@ -115,6 +138,7 @@ def _resolve_parent_id(parent_id: str, info_ids: set[str]) -> str | None:
 
 def _is_top_level(parent_id: str) -> bool:
     """Check if info_id.parent value is blank or "NA".
+
     If so, the comment is a top-level post and has no parent.
     """
 
@@ -122,14 +146,14 @@ def _is_top_level(parent_id: str) -> bool:
 
 
 def _find_ids_with_missing_parent(
-    child_parent_pairs: list[tuple[str, str]],
+    raw_parent_ids: dict[str, str],
     parent_map: dict[str, str | None],
 ) -> set[str]:
     """Find comments whose parent is missing from the dataset."""
 
     return {
         info_id
-        for info_id, parent_id in child_parent_pairs
+        for info_id, parent_id in raw_parent_ids.items()
         if not _is_top_level(parent_id) and parent_map[info_id] is None
     }
 
@@ -140,11 +164,15 @@ def _build_record(
     parent_map: dict[str, str | None],
     ids_with_missing_parent: set[str],
 ) -> dict[str, object]:
-    """Aggregate all annotator rows for a single comment into one record."""
+    """Aggregate all annotation rows for a single comment into one record.
+
+    A comment is abusive if any of its labels is abusive, and needs context
+    if any of its rows says so.
+    """
 
     labels = sorted(set(group["annotation_Primary"]))
 
-    is_abusive = is_abusive_label_set(labels)
+    is_abusive = any(label in ABUSIVE_LABELS for label in labels)
     needs_context = bool((group["annotation_Context"] == "PreviousContent").any())
     parent_chain = _build_parent_chain(info_id, parent_map)
     depth = len(parent_chain)
@@ -195,12 +223,6 @@ def _has_missing_parent_in_chain(
     )
 
 
-def _clean_text(text: str) -> str:
-    """Replace CAD's [linebreak] placeholder with a newline character."""
-
-    return text.replace("[linebreak]", "\n")
-
-
 def _get_context_group(depth: int, has_missing_parent: bool) -> ContextGroup:
     """Classify a comment by how many parent turns exist above it."""
 
@@ -215,3 +237,9 @@ def _get_context_group(depth: int, has_missing_parent: bool) -> ContextGroup:
         return ContextGroup.SINGLE_PARENT
 
     return ContextGroup.MULTI_TURN
+
+
+def _clean_text(text: str) -> str:
+    """Replace CAD's [linebreak] placeholder with a newline character."""
+
+    return text.replace("[linebreak]", "\n")
