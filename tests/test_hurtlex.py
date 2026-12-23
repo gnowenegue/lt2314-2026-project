@@ -115,7 +115,7 @@ def test_find_token_matches(matcher: HurtLexMatcher) -> None:
     matched = matcher._find_token_matches(clean_doc)
     assert "ass" not in matched
 
-    # Plurals match via lemmatization; exact inflected forms match via raw form
+    # plurals match via lemmatization; exact inflected forms match via raw form
     doc = matcher.nlp_model("Those morons and bitches are fucking wrong.")
     matched = matcher._find_token_matches(doc)
     assert matched == {"moron", "bitch", "fucking"}
@@ -127,7 +127,7 @@ def test_find_phrase_matches(matcher: HurtLexMatcher) -> None:
     matched = matcher._find_phrase_matches(text, doc)
     assert matched == {"homophobic slur", "ass-kisser"}
 
-    # Punctuation keeps tokens separated across sentence boundaries
+    # punctuation keeps tokens separated across sentence boundaries
     boundary_text = "Not homophobic. Slurs are bad."
     boundary_doc = matcher.nlp_model(boundary_text)
     assert matcher._find_phrase_matches(boundary_text, boundary_doc) == set()

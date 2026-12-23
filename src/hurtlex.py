@@ -1,4 +1,4 @@
-"""Level 1 word-level filtering using HurtLex (v1.2)."""
+"""Word-level filtering using HurtLex (v1.2)."""
 
 import re
 from collections import defaultdict
@@ -78,6 +78,8 @@ class HurtLexMatcher:
         lexicon: dict[str, list[HurtLexEntry]],
         spacy_model: str = "en_core_web_sm",
     ) -> None:
+        """Store the lexicon, load spaCy and build the phrase regex."""
+
         self.lexicon = lexicon
         self.nlp_model = spacy.load(spacy_model, disable=["parser", "ner"])
         self.phrase_regex_pattern = self._build_phrase_regex_pattern(self.lexicon)
@@ -147,6 +149,7 @@ class HurtLexMatcher:
         if not phrases:
             return None
 
+        # longest first, so the longer phrase wins when two start at the same place
         phrases.sort(key=len, reverse=True)
         joined = "|".join(re.escape(p) for p in phrases)
         # use (?<!\w)...(?!\w) instead of \b so entries starting or ending with
@@ -154,6 +157,8 @@ class HurtLexMatcher:
         return re.compile(rf"(?<!\w)(?:{joined})(?!\w)")
 
     def _match_doc(self, text: str, doc: spacy.tokens.Doc) -> list[HurtLexEntry]:
+        """Collect the entries for all words and phrases found in one comment."""
+
         token_matches = self._find_token_matches(doc)
         phrase_matches = self._find_phrase_matches(text, doc)
         all_matches = token_matches.union(phrase_matches)
@@ -185,7 +190,7 @@ class HurtLexMatcher:
         text: str,
         doc: spacy.tokens.Doc,
     ) -> set[str]:
-        """Match phrases in HurtLex entries."""
+        """Find multi-word, hyphenated and punctuated HurtLex entries."""
 
         if self.phrase_regex_pattern is None:
             return set()
@@ -202,9 +207,9 @@ class HurtLexMatcher:
 
         matches: set[str] = set()
         # search three normalized views of the comment:
-        # 1. Raw lowercase text preserves hyphenated entries (e.g. "ass-kisser").
-        # 2. Space-joined raw tokens normalize newlines and irregular whitespace.
-        # 3. Space-joined lemmas match inflected multi-word phrases.
+        # 1. raw lowercase text preserves hyphenated entries (e.g. "ass-kisser").
+        # 2. space-joined raw tokens normalize newlines and irregular whitespace.
+        # 3. space-joined lemmas match inflected multi-word phrases.
         candidates = (
             text.lower(),
             " ".join(raw_tokens),
@@ -222,7 +227,10 @@ def predict_from_matches(
     matches_series: pd.Series,
     level: HurtLexLevel | str | None = None,
 ) -> pd.Series:
-    """Return predictions based on HurtLex matches."""
+    """Predict abusive for each comment with at least one match.
+
+    Only matches at `level` count. `level=None` keeps all levels.
+    """
 
     predictions = []
 
@@ -237,7 +245,7 @@ def filter_by_level(
     entries: list[HurtLexEntry],
     level: HurtLexLevel | str | None = None,
 ) -> list[HurtLexEntry]:
-    """Filter HurtLexEntry items by level."""
+    """Filter HurtLexEntry items by level. `level=None` keeps all levels."""
 
     if level is None:
         return list(entries)
