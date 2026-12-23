@@ -14,7 +14,7 @@
 # ---
 
 # %% [markdown]
-# # Word Filtering vs. Context-Aware LLMs in Detecting Online Abuse
+# # Where Word Filtering Fails in Detecting Online Abuse
 
 # %% [markdown]
 # ## Setup
@@ -25,10 +25,11 @@
 from pathlib import Path
 
 import pandas as pd
+from IPython.display import display
 
 from src.config import OUTPUT_DIR
-from src.data import load_data
-from src.hurtlex import HurtLexEntry, HurtLexMatcher, predict_from_matches
+from src.data import load_data, load_text_lookup
+from src.hurtlex import HurtLexEntry, HurtLexLevel, HurtLexMatcher, predict_from_matches
 from src.metrics import (
     evaluate_by_slice,
     evaluate_predictions,
@@ -36,20 +37,34 @@ from src.metrics import (
     false_alarms_by_label,
     false_alarms_by_lemma,
     missed_abuse_by_label,
+    sample_errors,
 )
 
 # %% [markdown]
 # ### Global flags/configs
 
 # %%
+# use `dev` while developing, then switch to `test` for results and analysis
 SPLIT = "dev"
-RANDOM_SEED = 13
 
-HURTLEX_SAMPLE_FILTER_PATH = OUTPUT_DIR / "hurtlex_sample_result.json"
-HURTLEX_FILTER_PATH = OUTPUT_DIR / "hurtlex_result.json"
+RANDOM_SEED = 13
+ERRORS_PER_TYPE = 50
+
+# file paths for the results
+HURTLEX_SAMPLE_RESULT_PATH = OUTPUT_DIR / f"hurtlex_sample_result_{SPLIT}.json"
+HURTLEX_RESULT_PATH = OUTPUT_DIR / f"hurtlex_result_{SPLIT}.json"
+
+# file path for the error samples for manual analysis
+ERROR_SAMPLE_PATH = OUTPUT_DIR / f"error_sample_{SPLIT}.csv"
+
+# name, prediction column and HurtLex level of each run (None means all entries)
+RUNS = [
+    ("conservative", "pred_conservative", HurtLexLevel.CONSERVATIVE),
+    ("conservative + inclusive", "pred_all", None),
+]
 
 # %% [markdown]
-# ## Level 1: Word-Level Filtering with HurtLex
+# ## Word-Level Filtering with HurtLex
 
 # %% [markdown]
 # ### Load and inspect CAD dataset
@@ -63,11 +78,14 @@ print(f"Non-abusive: {(~df['is_abusive']).sum():,d} ({(~df['is_abusive']).mean()
 
 
 def format_count_table(series: pd.Series) -> str:
+    """Format value counts and percentages as a plain text table."""
+
     counts = series.value_counts()
+
     return (
         pd
         .DataFrame({
-            "count": counts.map("{:,}".format),
+            "count": counts.map("{:,d}".format),
             "percentage": (counts / len(series)).map("({:.2%})".format),
         })
         .rename_axis(None)
@@ -100,6 +118,8 @@ print(
 
 # %%
 def _parse_hurtlex_entries(raw_matches: list[dict]) -> list[HurtLexEntry]:
+    """Turn cached JSON matches back into HurtLexEntry objects."""
+
     return [HurtLexEntry.from_dict(item) for item in raw_matches]
 
 
@@ -116,75 +136,85 @@ def run_hurtlex_matching(
         cached_df["hurtlex_matches"] = cached_df["hurtlex_matches"].apply(
             _parse_hurtlex_entries
         )
-        print(f"Loaded cached Level 1 filtering result from {output_path}")
+        print(f"Loaded cached filtering result from {output_path}")
         return cached_df
 
-    filtered_df = input_df.copy()
-    filtered_df["hurtlex_matches"] = matcher.match_texts(input_df["text"].tolist())
-    filtered_df["pred_conservative"] = predict_from_matches(
-        filtered_df["hurtlex_matches"], level="conservative"
-    )
-    filtered_df["pred_all"] = predict_from_matches(filtered_df["hurtlex_matches"])
+    matched_df = input_df.copy()
+    matched_df["hurtlex_matches"] = matcher.match_texts(input_df["text"].tolist())
+    for _, pred_col, level in RUNS:
+        matched_df[pred_col] = predict_from_matches(
+            matched_df["hurtlex_matches"], level=level
+        )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    filtered_df.to_json(output_path, orient="records", indent=2)
-    print(f"Saved Level 1 filtering result to {output_path}")
+    matched_df.to_json(output_path, orient="records", indent=2)
+    print(f"Saved filtering result to {output_path}")
 
-    return filtered_df
+    return matched_df
 
 
 sample_df = df.sample(5, random_state=RANDOM_SEED)
-sample_result_df = run_hurtlex_matching(
-    sample_df, hurtlex_matcher, HURTLEX_SAMPLE_FILTER_PATH, False
-)
+run_hurtlex_matching(sample_df, hurtlex_matcher, HURTLEX_SAMPLE_RESULT_PATH, False)
 
-result_df = run_hurtlex_matching(df, hurtlex_matcher, HURTLEX_FILTER_PATH, False)
+result_df = run_hurtlex_matching(df, hurtlex_matcher, HURTLEX_RESULT_PATH, False)
 
 # %% [markdown]
-# ### Evaluation metrics on level 1
+# ### Evaluation metrics
+#
+# `pred_conservative` uses conservative entries only. `pred_all` uses
+# conservative + inclusive entries.
 
 # %%
-# pred_all = result_df["hurtlex_matches"].astype(bool)
+overall_df = evaluate_predictions(result_df, [pred_col for _, pred_col, _ in RUNS])
+display(overall_df.round(4))
 
-# metrics_all = compute_metrics(result_df["is_abusive"], pred_all)
-# print(metrics_all)
-
-result_df["pred_all"] = result_df["hurtlex_matches"].astype(bool)
-overall_df = evaluate_predictions(
-    result_df,
-    ["pred_conservative", "pred_all"],
-)
-overall_df.round(4)
+# %% [markdown]
+# ### Error breakdowns for both runs
 
 # %%
-# Break down by context depth (no_parent, single_parent, multi_turn)
-evaluate_by_slice(result_df, "context_group", "pred_all").round(4)
-
-# %%
-# Break down by whether human annotators needed previous context (True / False)
-evaluate_by_slice(result_df, "needs_context", "pred_all").round(4)
-
-# %%
-# same split, but on abusive comments only. CAD marks context need only on
-# abusive and CounterSpeech comments, so only missed abuse (recall / FNR) is
-# a fair comparison here
+# non-abusive comments cannot be compared by context need: CAD records none for
+# Neutral, always "current" for Slur and always "previous" for CounterSpeech.
+# so context is compared on abusive comments only (missed abuse)
 abusive_result_df = result_df[result_df["is_abusive"]]
-evaluate_by_slice(abusive_result_df, "needs_context", "pred_all")[
-    ["needs_context", "total", "tp", "fn", "recall", "fnr"]
-].round(4)
+
+for run_name, pred_col, level in RUNS:
+    print(f"\n===== Run: {run_name} =====")
+
+    print("\nBy context depth:")
+    display(evaluate_by_slice(result_df, "context_group", pred_col).round(4))
+
+    print("\nMissed abuse by context need (abusive comments only):")
+    context_df = evaluate_by_slice(abusive_result_df, "needs_context", pred_col)
+    display(
+        context_df[["needs_context", "total", "tp", "fn", "recall", "fnr"]].round(4)
+    )
+
+    print("\nMissed abuse by CAD label:")
+    display(missed_abuse_by_label(result_df, pred_col).round(4))
+
+    print("\nFalse alarms by CAD label:")
+    display(false_alarms_by_label(result_df, pred_col).round(4))
+
+    print("\nHurtLex categories behind false alarms:")
+    display(false_alarms_by_category(result_df, level=level).round(4))
+
+    print("\nTop 20 HurtLex lemmas behind false alarms:")
+    display(false_alarms_by_lemma(result_df, level=level, top_n=20).round(4))
+
+# %% [markdown]
+# ### Sample mistakes for error analysis
 
 # %%
-# Break down missed abuse across abusive CAD gold labels
-missed_abuse_by_label(result_df, "pred_all").round(4)
-
-# %%
-# Break down false alarms across non-abusive CAD gold labels
-false_alarms_by_label(result_df, "pred_all").round(4)
-
-# %%
-# Rank HurtLex categories triggering false alarms (all matches)
-false_alarms_by_category(result_df).round(4)
-
-# %%
-# Rank top 20 HurtLex lemmas triggering false alarms (all matches)
-false_alarms_by_lemma(result_df, top_n=20).round(4)
+# never overwrite the file, because it holds hand-written failure types
+if ERROR_SAMPLE_PATH.exists():
+    print(f"Kept existing error sample at {ERROR_SAMPLE_PATH}")
+else:
+    error_sample_df = sample_errors(
+        result_df,
+        "pred_all",
+        load_text_lookup(),
+        n_per_type=ERRORS_PER_TYPE,
+        random_seed=RANDOM_SEED,
+    )
+    error_sample_df.to_csv(ERROR_SAMPLE_PATH, index=False)
+    print(f"Saved {len(error_sample_df)} mistakes to {ERROR_SAMPLE_PATH}")
