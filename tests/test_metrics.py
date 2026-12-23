@@ -7,6 +7,7 @@ from src.metrics import (
     _rank_false_alarms,
     compute_metrics,
     false_alarms_by_category,
+    sample_errors,
 )
 
 
@@ -80,3 +81,25 @@ def test_rank_false_alarms_empty_keeps_columns() -> None:
 
     assert ranked.empty
     assert "fp_comments" in ranked.columns
+
+
+def test_sample_errors() -> None:
+    # one of each: correct hit, missed abuse, false alarm, correct pass
+    df = pd.DataFrame({
+        "info_id": ["a", "b", "c", "d"],
+        "text": ["hit", "missed", "alarm", "pass"],
+        "labels": ["PersonDirectedAbuse"] * 2 + ["Neutral"] * 2,
+        "is_abusive": [True, True, False, False],
+        "needs_context": [False, True, False, False],
+        "parent_chain": [[], ["root", "a"], [], []],
+        "hurtlex_matches": [[_entry("pig", "an")], [], [_entry("cow", "an")], []],
+        "pred": [True, False, True, False],
+    })
+
+    sample = sample_errors(df, "pred", {"a": "parent"}, n_per_type=5, random_seed=13)
+
+    assert sample["info_id"].tolist() == ["b", "c"]
+    assert sample["error_type"].tolist() == ["missed_abuse", "false_alarm"]
+    # only the direct parent is shown, and top-level comments have none
+    assert sample["parent_text"].tolist() == ["parent", ""]
+    assert sample["matched_words"].tolist() == ["", "cow"]

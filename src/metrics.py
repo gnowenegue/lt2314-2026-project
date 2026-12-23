@@ -1,4 +1,4 @@
-"""Evaluation metrics, slice breakdowns, and HurtLex false-alarm rankings."""
+"""Evaluation metrics, slice breakdowns, false-alarm rankings, error sampling."""
 
 from collections import defaultdict
 from typing import Literal
@@ -94,7 +94,11 @@ def missed_abuse_by_label(
     pred_col: str,
     target_col: str = TARGET_COL,
 ) -> pd.DataFrame:
-    """Break down recall and FNR across abusive CAD gold labels."""
+    """Break down recall and FNR across abusive CAD gold labels.
+
+    A multi-label comment counts under each of its labels, so the totals can
+    add up to more than the number of comments.
+    """
 
     abusive_df = df[df[target_col]]
     counts = _count_by_label(abusive_df, ABUSIVE_LABELS, pred_col)
@@ -119,7 +123,11 @@ def false_alarms_by_label(
     pred_col: str,
     target_col: str = TARGET_COL,
 ) -> pd.DataFrame:
-    """Break down FPR across non-abusive CAD gold labels."""
+    """Break down FPR across non-abusive CAD gold labels.
+
+    A multi-label comment counts under each of its labels, so the totals can
+    add up to more than the number of comments.
+    """
 
     non_abusive_df = df[~df[target_col]]
     counts = _count_by_label(non_abusive_df, NON_ABUSIVE_LABELS, pred_col)
@@ -161,6 +169,49 @@ def _count_by_label(
                 predicted[label] += 1
 
     return {label: (totals[label], predicted[label]) for label in totals}
+
+
+def sample_errors(
+    df: pd.DataFrame,
+    pred_col: str,
+    text_lookup: dict[str, str],
+    n_per_type: int,
+    random_seed: int,
+    target_col: str = TARGET_COL,
+) -> pd.DataFrame:
+    """Pick random missed abuse and false alarm comments to read by hand.
+
+    `text_lookup` maps info_id to text and is used to fill in the direct parent.
+    `failure_type` is left empty for your own notes.
+    """
+
+    error_groups = {
+        "missed_abuse": df[df[target_col] & ~df[pred_col]],
+        "false_alarm": df[~df[target_col] & df[pred_col]],
+    }
+
+    rows = []
+    for error_type, error_df in error_groups.items():
+        sample_size = min(n_per_type, len(error_df))
+        sample_df = error_df.sample(sample_size, random_state=random_seed)
+
+        for record in sample_df.to_dict("records"):
+            parent_chain = record["parent_chain"]
+            parent_text = text_lookup.get(parent_chain[-1], "") if parent_chain else ""
+            matched_words = sorted({entry.lemma for entry in record[MATCHES_COL]})
+
+            rows.append({
+                "info_id": record["info_id"],
+                "error_type": error_type,
+                "text": record["text"],
+                "parent_text": parent_text,
+                "labels": record[LABELS_COL],
+                "needs_context": record["needs_context"],
+                "matched_words": ", ".join(matched_words),
+                "failure_type": "",
+            })
+
+    return pd.DataFrame(rows)
 
 
 # --- HurtLex false-alarm rankings ---
