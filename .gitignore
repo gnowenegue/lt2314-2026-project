@@ -337,3 +337,6 @@ playground/cad/
 # Datasets
 data/hurtlex/
 data/cad/
+
+# Reference papers (local copies only, not ours to redistribute)
+docs/papers/
